@@ -1,188 +1,220 @@
-import { StatusBar } from 'expo-status-bar';
-import {SafeAreaView,StyleSheet,Text,View,FlatList} from 'react-native';
+     import React, { useRef, useState } from 'react';
+import {
+  FlatList, KeyboardAvoidingView, Platform, Pressable, SafeAreaView,
+  StatusBar, StyleSheet, Text, TextInput, View,
+} from 'react-native';
 
-type Evenement= {
-id: string;
-titre: string;
-catégorie: string;
-capacité: number;
-inscrits: number;
+type Categorie = 'Cours' | 'Transport' | 'Vie';
+type Depense = {
+  id: number;
+  libelle: string;
+  montant: number;
+  categorie: Categorie;
+  validee: boolean;
 };
+type Filtre = 'Toutes' | 'En attente';
 
-const evenements: Evenement[] = [
- { id: 'E01', titre: 'Atelier React', catégorie: 'Atelier', capacité: 25, inscrits: 25 },
- { id: 'E02', titre: 'Conférence IA', catégorie: 'Conférence', capacité: 70, inscrits: 52 },
- { id: 'E03', titre: 'Sécurité mobile', catégorie: 'Atelier', capacité: 20, inscrits: 17 },
- { id: 'E04', titre: 'Design UI', catégorie: 'Atelier', capacité: 18, inscrits: 9 },
- { id: 'E05', titre: 'Forum projets', catégorie: 'Rencontre', capacité: 50, inscrits: 49 },
- { id: 'E06', titre: 'Découverte Git', catégorie: 'Atelier', capacité: 24, inscrits: 24 },
- ];
+const BUDGET = 200;
+const categories: Categorie[] = ['Cours', 'Transport', 'Vie'];
+const depensesInitiales: Depense[] = [
+  { id: 1, libelle: 'Cahier', montant: 35, categorie: 'Cours', validee: true },
+  { id: 2, libelle: 'Transport', montant: 20, categorie: 'Transport', validee: false },
+  { id: 3, libelle: 'Livre', montant: 120, categorie: 'Cours', validee: true },
+  { id: 4, libelle: 'Café', montant: 15, categorie: 'Vie', validee: false },
+];
 
-const placesRestantes = (e: Evenement) => {
-  return Math.max(0, e.capacité - e.inscrits);
-};
+function argent(n: number) {
+  return `${Number(n.toFixed(2))} MAD`;
+}
 
+export default function App() {
+  const [depenses, setDepenses] = useState<Depense[]>(depensesInitiales);
+  const [libelle, setLibelle] = useState('');
+  const [montant, setMontant] = useState('');
+  const [categorie, setCategorie] = useState<Categorie>('Cours');
+  const [erreur, setErreur] = useState('');
+  const [idEdition, setIdEdition] = useState<number | null>(null);
+  const [filtre, setFiltre] = useState<Filtre>('Toutes');
+  const prochainId = useRef(Math.max(...depensesInitiales.map(d => d.id)) + 1);
 
-
-const statutEvenement = (e: Evenement) => {
-  const r = placesRestantes(e);
-
-  if (r === 0) return 'Complet';
-  if (r <= 3) return 'Presque complet';
-  return 'Ouvert';
-};
-
-const mode: 'tous' | 'ateliers' = 'tous';
-
-const evenementsAffiches =
-  mode === 'tous'
-    ? evenements
-    : evenements.filter(
-        (e) =>
-          e.catégorie === 'Atelier' &&
-          placesRestantes(e) > 0
-      );
-
-const totalEvenements = evenements.length;
-const evenementsComplets = evenements.filter((e) => placesRestantes(e) === 0).length;
-const evenementsAvecPlaces = evenements.filter((e) => placesRestantes(e) > 0).length;
-const totalPlacesRestantes = evenements.reduce((somme, e) => somme + placesRestantes(e), 0);
-
-const ateliersDisponibles = evenements.filter(
-  (e) => e.catégorie === 'Atelier' && placesRestantes(e) > 0
-);
-
-type BadgeProps = { statut: string };
-const BadgeEtat = ({ statut }: BadgeProps) => {
-  let couleurBg = '#e0e0e0'; 
-  if (statut === 'Complet') couleurBg = '#f86363'; 
-  else if (statut === 'Presque complet') couleurBg = '#f3c16c';
-  else if (statut === 'Ouvert') couleurBg = '#69ec69'; 
-
-  return (
-    <View style={{ backgroundColor: couleurBg, padding: 5, borderRadius: 5, alignSelf: 'flex-start' }}>
-      <Text>{statut}</Text>
-    </View>
+  // Statistiques générales, indépendantes du filtre.
+  const totalCentimes = depenses.reduce((s, d) => s + Math.round(d.montant * 100), 0);
+  const valideCentimes = depenses.reduce(
+    (s, d) => s + (d.validee ? Math.round(d.montant * 100) : 0), 0
   );
-};
+  const total = totalCentimes / 100;
+  const totalValide = valideCentimes / 100;
+  const totalAttente = (totalCentimes - valideCentimes) / 100;
+  const reste = (BUDGET * 100 - totalCentimes) / 100;
+  const visibles = filtre === 'Toutes'
+    ? depenses : depenses.filter(d => !d.validee);
 
-type CarteProps = { evenement: Evenement };
-export const CarteEvenement = ({ evenement }: CarteProps) => {
-  const places = placesRestantes(evenement);
-  const statut = statutEvenement(evenement);
-  
+  function reinitialiser() {
+    setLibelle('');
+    setMontant('');
+    setCategorie('Cours');
+    setErreur('');
+    setIdEdition(null);
+  }
 
+  function enregistrer() {
+    const nom = libelle.trim();
+    const saisie = montant.trim().replace(',', '.');
+    if (!nom) {
+      setErreur('Le libellé est obligatoire.');
+      return;
+    }
+    if (!saisie || !/^\d*\.?\d+$/.test(saisie) ||
+        !Number.isFinite(Number(saisie)) || Number(saisie) <= 0) {
+      setErreur('Saisissez un montant numérique strictement positif.');
+      return;
+    }
+    if ((saisie.split('.')[1] || '').length > 2) {
+      setErreur('Le montant doit avoir au maximum deux décimales.');
+      return;
+    }
+    const valeur = Number(saisie);
+    if (!Number.isSafeInteger(Math.round(valeur * 100))) {
+      setErreur('Le montant est trop élevé.');
+      return;
+    }
+
+    if (idEdition !== null) {
+      setDepenses(ancienne => ancienne.map(d => d.id === idEdition
+        ? { ...d, libelle: nom, montant: valeur, categorie } : d));
+    } else {
+      const nouvelle: Depense = {
+        id: prochainId.current++, libelle: nom, montant: valeur,
+        categorie, validee: false,
+      };
+      setDepenses(ancienne => [...ancienne, nouvelle]);
+    }
+    reinitialiser();
+  }
+
+  function changerStatut(id: number) {
+    setDepenses(ancienne => ancienne.map(d => d.id === id
+     ? { ...d, validee: !d.validee } : d));
+  }
+
+  function supprimer(id: number) {
+    setDepenses(ancienne => ancienne.filter(d => d.id !== id));
+    if (idEdition === id) reinitialiser();
+  }
+
+  function modifier(d: Depense) {
+    setIdEdition(d.id);
+    setLibelle(d.libelle);
+    setMontant(String(d.montant));
+    setCategorie(d.categorie);
+    setErreur('');
+  }
 
   return (
-    <View style={styles.carte}>
-      <Text style={styles.titre}>{evenement.titre}</Text>
-      <Text>{evenement.catégorie}</Text>
-      <Text>{places} places restantes</Text>
-      <BadgeEtat statut={statut} /> 
-    </View>
-  );
-};
-
-type BlocProps = { libelle: string; nombre: number };
-export const BlocStatistique = ({ libelle, nombre }: BlocProps) => {
-  return (
-    <View style={styles.bloc}>
-      <Text style={styles.nombre}>{nombre}</Text>
-      <Text style={styles.libelle}>{libelle}</Text>
-    </View>
-  );
-};
-
-const styles = StyleSheet.create({
-  carte: {
-    backgroundColor: '#fff',
-    padding: 15,
-    marginVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#ddd',
-  },
-  titre: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginBottom: 5,
-  },
-  
-bloc: {
-    backgroundColor: '#f0f0f0',
-    padding: 10,
-    borderRadius: 8,
-    alignItems: 'center',
-    margin: 5,
-    minWidth: 100,
-  },
-  nombre: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333',
-  },
-  libelle: {
-    fontSize: 12,
-    color: '#666',
-}});
-
-const App = () => {
-  return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#f5f5f5' }}>
-      <FlatList
-        data={evenementsAffiches}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <CarteEvenement evenement={item} />
-        )}
-        ListHeaderComponent={
-          <View style={{ padding: 15 }}>
-            <Text style={{ fontSize: 28, fontWeight: 'bold' }}>
-              CampusAgenda
-            </Text>
-            <Text style={{ fontSize: 16, color: '#666' }}>
-              Événements du campus
-            </Text>
-            <View style={{
-              flexDirection: 'row',
-              flexWrap: 'wrap',
-              justifyContent: 'center',
-              marginVertical: 15
-            }}>
-              <BlocStatistique
-                libelle="Total événements"
-                nombre={totalEvenements}
-              />
-              <BlocStatistique
-                libelle="Événements complets"
-                nombre={evenementsComplets}
-              />
-              <BlocStatistique
-                libelle="Événements disponibles"
-                nombre={evenementsAvecPlaces}
-              />
-              <BlocStatistique
-                libelle="Places restantes"
-                nombre={totalPlacesRestantes}
-              />
+    <SafeAreaView style={styles.ecran}>
+      <StatusBar barStyle="dark-content" />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <FlatList
+          data={visibles}
+          keyExtractor={item => String(item.id)}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.contenu}
+          ListHeaderComponent={
+            <View>
+              <Text style={styles.titre}>CampusBudget</Text>
+              <Text style={styles.sousTitre}>Mes dépenses étudiantes</Text>
+              <View style={styles.carte}>
+                <Text>Nombre de dépenses : {depenses.length}</Text>
+                <Text style={styles.total}>Total : {argent(total)}</Text>
+                <Text>Montant validé : {argent(totalValide)}</Text>
+                <Text>Montant en attente : {argent(totalAttente)}</Text>
+                <Text style={[styles.budget, reste < 0 && styles.erreur]}>
+                  {reste < 0 ? `Budget dépassé de ${argent(-reste)}` : `Budget restant : ${argent(reste)}`}
+                </Text>
+              </View>
+              <View style={styles.carte}>
+                <Text style={styles.section}>{idEdition === null ? 'Nouvelle dépense' : 'Modifier la dépense'}</Text>
+                <TextInput style={styles.champ} placeholder="Libellé" value={libelle}
+                  onChangeText={setLibelle} placeholderTextColor="#64748b" />
+                <TextInput style={styles.champ} placeholder="Montant (MAD)" value={montant}
+                  onChangeText={setMontant} keyboardType="decimal-pad" placeholderTextColor="#64748b" />
+                <Text style={styles.label}>Catégorie</Text>
+                <View style={styles.ligne}>
+                  {categories.map(c => (
+                    <Pressable key={c} onPress={() => setCategorie(c)}
+                      style={[styles.choix, categorie === c && styles.actif]}>
+                      <Text style={categorie === c ? styles.blanc : styles.texteChoix}>{c}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                {!!erreur && <Text style={styles.erreur}>{erreur}</Text>}
+                <Pressable style={styles.principal} onPress={enregistrer}>
+                  <Text style={styles.blanc}>{idEdition === null ? 'Ajouter' : 'Enregistrer'}</Text>
+                </Pressable>
+                {idEdition !== null && (
+                  <Pressable style={styles.choix} onPress={reinitialiser}>
+                    <Text style={styles.texteChoix}>Annuler</Text>
+                  </Pressable>
+                )}
+              </View>
+              <View style={styles.ligne}>
+                {(['Toutes', 'En attente'] as Filtre[]).map(f => (
+                  <Pressable key={f} onPress={() => setFiltre(f)}
+                    style={[styles.choix, filtre === f && styles.actif]}>
+                    <Text style={filtre === f ? styles.blanc : styles.texteChoix}>{f}</Text>
+                  </Pressable>
+                ))}
+              </View>
             </View>
-            <Text style={{ fontSize: 20, fontWeight: 'bold' }}>
-            {mode === 'tous' ? 'Tous les événements' : 'Ateliers disponibles'}
-            </Text>
-          </View>
-        }
-
-        ListEmptyComponent={
-          <Text style={{ textAlign: 'center', marginTop: 30 }}>
-            Aucun événement disponible.
-          </Text>
-        }
-
-        contentContainerStyle={{ paddingBottom: 20 }}
-      />
-
+          }
+          renderItem={({ item }) => (
+            <View style={styles.carte}>
+              <Text style={styles.section}>{item.libelle} : {argent(item.montant)}</Text>
+              <Text style={{ color: item.validee ? '#15803d' : '#92400e' }}>
+                {item.categorie} | {item.validee ? 'Validée' : 'En attente'}
+              </Text>
+              <View style={styles.ligne}>
+                <Pressable style={[styles.action, styles.vert]} onPress={() => changerStatut(item.id)}>
+                  <Text style={styles.blanc}>{item.validee ? 'Remettre en attente' : 'Valider'}</Text>
+                </Pressable>
+                <Pressable style={[styles.action, styles.actif]} onPress={() => modifier(item)}>
+                  <Text style={styles.blanc}>Modifier</Text>
+                </Pressable>
+                <Pressable style={[styles.action, styles.rouge]} onPress={() => supprimer(item.id)}>
+                  <Text style={styles.blanc}>Supprimer</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+          ListEmptyComponent={<Text style={styles.vide}>
+            {depenses.length === 0 ? 'Aucune dépense enregistrée.' : 'Aucune dépense en attente.'}
+          </Text>}
+        />
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
-};
-export default App; 
+}
 
+const styles = StyleSheet.create({
+  ecran: { flex: 1, backgroundColor: '#eef2f7', paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0 },
+  contenu: { padding: 14, paddingBottom: 30 },
+  titre: { fontSize: 28, fontWeight: 'bold', color: '#123b78', textAlign: 'center' },
+  sousTitre: { textAlign: 'center', color: '#475569', marginBottom: 12 },
+  carte: { backgroundColor: '#fff', padding: 12, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#dbe3ef' },
+  total: { fontSize: 20, fontWeight: 'bold', color: '#123b78', marginVertical: 3 },
+  budget: { fontWeight: 'bold', color: '#15803d', marginTop: 5 },
+  section: { fontSize: 16, fontWeight: 'bold', color: '#172554', marginBottom: 5 },
+  champ: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, padding: 9, marginBottom: 8, color: '#172554' },
+  label: { fontWeight: '600', color: '#334155' },
+  ligne: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginVertical: 5 },
+  choix: { flexGrow: 1, backgroundColor: '#e2e8f0', padding: 9, borderRadius: 7, alignItems: 'center' },
+  actif: { backgroundColor: '#17468b' },
+  principal: { backgroundColor: '#17468b', borderRadius: 8, padding: 11, alignItems: 'center', marginVertical: 5 },
+  blanc: { color: '#fff', fontWeight: '600', textAlign: 'center', fontSize: 12 },
+  texteChoix: { color: '#172554', fontWeight: '600', fontSize: 13 },
+  action: { flexGrow: 1, padding: 8, borderRadius: 7, alignItems: 'center' },
+  vert: { backgroundColor: '#15803d' },
+  rouge: { backgroundColor: '#b91c1c' },
+  erreur: { color: '#b91c1c', fontWeight: 'bold', marginVertical: 4 },
+  vide: { textAlign: 'center', color: '#475569', padding: 20 },
+});
